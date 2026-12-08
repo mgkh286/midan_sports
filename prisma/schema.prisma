@@ -1,0 +1,860 @@
+// MIDAN Sports — Database Schema (ERD)
+// Country/currency/timezone/tax/payment-provider are all data (Setting table),
+// never hardcoded — see docs/ARCHITECTURE.md > Settings.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// IDENTITY & ACCESS (RBAC)
+// ─────────────────────────────────────────────────────────────────────────
+
+enum UserStatus {
+  active
+  blocked
+  deactivated
+  pending_verification
+}
+
+enum Gender {
+  male
+  female
+}
+
+model User {
+  id                String    @id @default(cuid())
+  email             String?   @unique
+  phone             String?   @unique // stored E.164, e.g. +974XXXXXXXX
+  passwordHash      String?
+  firstName         String
+  lastName          String
+  gender            Gender?
+  dateOfBirth       DateTime? @db.Date
+  locale            String    @default("ar")
+  status            UserStatus @default(pending_verification)
+  emailVerifiedAt   DateTime?
+  isGuardian        Boolean   @default(false)
+  avatarUrl         String?
+
+  roles             UserRole[]
+  dependents        Dependent[]        @relation("GuardianDependents")
+  bookings          Booking[]
+  payments          Payment[]
+  invoices          Invoice[]
+  reviews           Review[]
+  notifications     Notification[]
+  notificationPrefs NotificationPreference[]
+  favorites         Favorite[]
+  recentlyViewed    RecentlyViewed[]
+  consents          Consent[]
+  auditLogs         AuditLog[]
+  waitlistEntries   Waitlist[]
+  couponUsages      CouponUsage[]
+  trainerProfile    Trainer?
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([status])
+  @@map("users")
+}
+
+// Child / dependent profile managed by a guardian account.
+// A dependent can be a booking participant but cannot hold payment
+// or manage sensitive data themselves (enforced in the application layer).
+model Dependent {
+  id               String    @id @default(cuid())
+  guardianId       String
+  guardian         User      @relation("GuardianDependents", fields: [guardianId], references: [id], onDelete: Cascade)
+  fullName         String
+  dateOfBirth      DateTime  @db.Date
+  gender           Gender?
+  relationship     String? // e.g. son, daughter, ward
+  emergencyContact String?
+  healthNotes      String? // only collected when an activity requires it
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  participations   BookingParticipant[]
+
+  @@index([guardianId])
+  @@map("dependents")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique // super_admin, admin, manager, trainer, finance, receptionist, customer
+  description String?
+  users       UserRole[]
+  permissions RolePermission[]
+  createdAt   DateTime @default(now())
+
+  @@map("roles")
+}
+
+model Permission {
+  id    String @id @default(cuid())
+  key   String @unique // e.g. activities.view, bookings.manage, payments.refund
+  group String // e.g. activities, bookings, payments
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// CATALOG: SPORTS, TRAINERS, LOCATIONS
+// ─────────────────────────────────────────────────────────────────────────
+
+model Sport {
+  id        String     @id @default(cuid())
+  slug      String     @unique
+  nameAr    String
+  nameEn    String
+  icon      String?
+  imageUrl  String?
+  isActive  Boolean    @default(true)
+  activities Activity[]
+  trainers  TrainerSport[]
+
+  @@map("sports")
+}
+
+model Category {
+  id         String     @id @default(cuid())
+  slug       String     @unique
+  nameAr     String
+  nameEn     String
+  activities Activity[]
+
+  @@map("categories")
+}
+
+enum TrainerStatus {
+  active
+  inactive
+}
+
+model Trainer {
+  id              String   @id @default(cuid())
+  userId          String?  @unique
+  user            User?    @relation(fields: [userId], references: [id])
+  nameAr          String
+  nameEn          String
+  slug            String   @unique
+  bioAr           String?
+  bioEn           String?
+  photoUrl        String?
+  yearsExperience Int      @default(0)
+  ratingAvg       Decimal  @default(0) @db.Decimal(3, 2)
+  ratingCount     Int      @default(0)
+  status          TrainerStatus @default(active)
+
+  qualifications  TrainerQualification[]
+  sports          TrainerSport[]
+  activities      Activity[]
+  sessions        Session[]
+  reviews         Review[]
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@map("trainers")
+}
+
+model TrainerQualification {
+  id        String   @id @default(cuid())
+  trainerId String
+  trainer   Trainer  @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  titleAr   String
+  titleEn   String
+  issuer    String?
+  year      Int?
+
+  @@index([trainerId])
+  @@map("trainer_qualifications")
+}
+
+model TrainerSport {
+  trainerId String
+  sportId   String
+  trainer   Trainer @relation(fields: [trainerId], references: [id], onDelete: Cascade)
+  sport     Sport   @relation(fields: [sportId], references: [id], onDelete: Cascade)
+
+  @@id([trainerId, sportId])
+  @@map("trainer_sports")
+}
+
+model Branch {
+  id           String   @id @default(cuid())
+  slug         String   @unique
+  nameAr       String
+  nameEn       String
+  city         String // Doha, Al Rayyan, Lusail, Al Wakrah, Al Khor, ...
+  district     String?
+  addressAr    String?
+  addressEn    String?
+  lat          Decimal? @db.Decimal(9, 6)
+  lng          Decimal? @db.Decimal(9, 6)
+  phone        String?
+  email        String?
+  workingHours Json? // structured per-day open/close
+  images       Json? // array of image URLs
+  isActive     Boolean  @default(true)
+
+  venues       Venue[]
+  activities   Activity[]
+
+  @@index([city])
+  @@map("branches")
+}
+
+enum VenueType {
+  football_field
+  swimming_pool
+  gym
+  studio
+  tennis_court
+  padel_court
+  hall
+  running_track
+  other
+}
+
+model Venue {
+  id         String    @id @default(cuid())
+  branchId   String
+  branch     Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  nameAr     String
+  nameEn     String
+  type       VenueType
+  capacity   Int?
+  images     Json?
+  isActive   Boolean   @default(true)
+
+  activities Activity[]
+  sessions   Session[]
+
+  @@index([branchId])
+  @@map("venues")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ACTIVITIES & SCHEDULING
+// ─────────────────────────────────────────────────────────────────────────
+
+enum GenderRequirement {
+  any
+  male_only
+  female_only
+}
+
+enum SkillLevel {
+  beginner
+  intermediate
+  advanced
+  all_levels
+}
+
+enum ActivityStatus {
+  draft
+  published
+  archived
+}
+
+model Activity {
+  id                   String   @id @default(cuid())
+  slug                 String   @unique
+  titleAr              String
+  titleEn              String
+  shortDescAr          String
+  shortDescEn          String
+  fullDescAr           String
+  fullDescEn           String
+
+  sportId              String
+  sport                Sport    @relation(fields: [sportId], references: [id])
+  categoryId           String?
+  category             Category? @relation(fields: [categoryId], references: [id])
+  trainerId            String?
+  trainer              Trainer? @relation(fields: [trainerId], references: [id])
+  branchId             String?
+  branch               Branch?  @relation(fields: [branchId], references: [id])
+  venueId              String?
+  venue                Venue?   @relation(fields: [venueId], references: [id])
+
+  ageMin               Int?
+  ageMax               Int?
+  genderRequirement    GenderRequirement @default(any)
+  skillLevel           SkillLevel        @default(all_levels)
+
+  isFree               Boolean  @default(false)
+  priceAmount          Decimal  @default(0) @db.Decimal(10, 2)
+  currency             String   @default("QAR") // snapshot; platform default comes from Setting
+
+  capacityDefault      Int      @default(20)
+  registrationOpensAt  DateTime?
+  registrationClosesAt DateTime?
+  cancellationPolicyAr String?
+  cancellationPolicyEn String?
+  requirementsAr       String?
+  requirementsEn       String?
+  equipmentAr          String?
+  equipmentEn          String?
+  requiresHealthInfo   Boolean  @default(false)
+  maxParticipantsPerBooking Int @default(4)
+
+  isFeatured           Boolean  @default(false)
+  status               ActivityStatus @default(draft)
+
+  images               ActivityImage[]
+  sessions             Session[]
+  bookings             Booking[]
+  reviews              Review[]
+  favorites            Favorite[]
+  recentlyViewed       RecentlyViewed[]
+  couponActivities     CouponActivity[]
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([sportId])
+  @@index([status])
+  @@index([isFeatured])
+  @@map("activities")
+}
+
+model ActivityImage {
+  id         String   @id @default(cuid())
+  activityId String
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  url        String
+  altAr      String
+  altEn      String
+  width      Int
+  height     Int
+  sortOrder  Int      @default(0)
+
+  @@index([activityId])
+  @@map("activity_images")
+}
+
+enum SessionStatus {
+  scheduled
+  completed
+  cancelled
+}
+
+// One Activity has many Sessions (concrete date/time occurrences).
+model Session {
+  id           String        @id @default(cuid())
+  activityId   String
+  activity     Activity      @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  trainerId    String?
+  trainer      Trainer?      @relation(fields: [trainerId], references: [id])
+  venueId      String?
+  venue        Venue?        @relation(fields: [venueId], references: [id])
+
+  startAt      DateTime      @db.Timestamptz(3)
+  endAt        DateTime      @db.Timestamptz(3)
+  capacity     Int
+  bookedSeats  Int           @default(0) // authoritative only via transaction, see BookingService
+  status       SessionStatus @default(scheduled)
+
+  bookings         Booking[]
+  waitlist         Waitlist[]
+  attendanceRecords Attendance[]
+
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  @@index([activityId])
+  @@index([startAt])
+  @@map("sessions")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// BOOKING & CAPACITY
+// ─────────────────────────────────────────────────────────────────────────
+
+enum BookingStatus {
+  pending_payment
+  confirmed
+  completed
+  cancelled
+  refunded
+  waiting_list
+}
+
+model Booking {
+  id                String        @id @default(cuid())
+  bookingNumber     String        @unique // human-readable, e.g. MID-2026-000123
+  userId            String
+  user              User          @relation(fields: [userId], references: [id])
+  activityId        String
+  activity          Activity      @relation(fields: [activityId], references: [id])
+  sessionId         String
+  session           Session       @relation(fields: [sessionId], references: [id])
+
+  status            BookingStatus @default(pending_payment)
+  participantsCount Int           @default(1)
+  totalAmount       Decimal       @db.Decimal(10, 2)
+  currency          String        @default("QAR")
+
+  couponId          String?
+  coupon            Coupon?       @relation(fields: [couponId], references: [id])
+
+  qrToken           String        @unique @default(cuid()) // opaque token, not raw user data
+
+  cancelledAt       DateTime?
+  cancellationReason String?
+
+  participants      BookingParticipant[]
+  payments          Payment[]
+  invoice           Invoice?
+  reviews           Review[]
+  couponUsage       CouponUsage?
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([userId])
+  @@index([sessionId])
+  @@index([status])
+  @@map("bookings")
+}
+
+model BookingParticipant {
+  id               String     @id @default(cuid())
+  bookingId        String
+  booking          Booking    @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  userId           String?    // when the participant is the account holder
+  dependentId      String?    // when the participant is a guardian's child
+  dependent        Dependent? @relation(fields: [dependentId], references: [id])
+
+  fullName         String
+  age              Int?
+  gender           Gender?
+  phone            String?
+  emergencyContact String?
+  healthInfo       String?    // only when the Activity is configured to require it
+  experienceLevel  SkillLevel?
+
+  attendance       Attendance[]
+
+  @@index([bookingId])
+  @@map("booking_participants")
+}
+
+enum WaitlistStatus {
+  waiting
+  notified
+  expired
+  converted
+}
+
+model Waitlist {
+  id         String         @id @default(cuid())
+  sessionId  String
+  session    Session        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User           @relation(fields: [userId], references: [id])
+  position   Int
+  status     WaitlistStatus @default(waiting)
+  notifiedAt DateTime?
+  expiresAt  DateTime? // for future time-limited reservation
+  createdAt  DateTime       @default(now())
+
+  @@unique([sessionId, userId])
+  @@index([sessionId, position])
+  @@map("waitlists")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// PAYMENTS, INVOICES, COUPONS
+// ─────────────────────────────────────────────────────────────────────────
+
+enum PaymentStatus {
+  pending
+  paid
+  failed
+  refunded
+  partially_refunded
+  cancelled
+}
+
+model Payment {
+  id             String        @id @default(cuid())
+  bookingId      String
+  booking        Booking       @relation(fields: [bookingId], references: [id])
+  userId         String
+  user           User          @relation(fields: [userId], references: [id])
+
+  provider       String // e.g. "stripe", "tap", "qpay" — resolved via PaymentProvider interface
+  providerRef    String? // gateway transaction id
+  amount         Decimal       @db.Decimal(10, 2)
+  currency       String        @default("QAR")
+  status         PaymentStatus @default(pending)
+  idempotencyKey String        @unique
+  rawPayload     Json? // raw webhook payload for audit/debug
+
+  refunds        Refund[]
+
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@index([bookingId])
+  @@index([status])
+  @@map("payments")
+}
+
+model Refund {
+  id        String   @id @default(cuid())
+  paymentId String
+  payment   Payment  @relation(fields: [paymentId], references: [id])
+  amount    Decimal  @db.Decimal(10, 2)
+  reason    String?
+  status    String   @default("pending")
+  createdAt DateTime @default(now())
+
+  @@map("refunds")
+}
+
+model Invoice {
+  id            String   @id @default(cuid())
+  invoiceNumber String   @unique
+  bookingId     String   @unique
+  booking       Booking  @relation(fields: [bookingId], references: [id])
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+
+  subtotal      Decimal  @db.Decimal(10, 2)
+  discount      Decimal  @default(0) @db.Decimal(10, 2)
+  taxLabel      String? // e.g. "VAT" — only set if Setting > tax is configured
+  taxAmount     Decimal  @default(0) @db.Decimal(10, 2)
+  total         Decimal  @db.Decimal(10, 2)
+  currency      String   @default("QAR")
+  paymentMethod String?
+  paymentStatus PaymentStatus @default(pending)
+  pdfUrl        String?
+
+  items         InvoiceItem[]
+
+  issuedAt      DateTime @default(now())
+
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int     @default(1)
+  unitPrice   Decimal @db.Decimal(10, 2)
+  total       Decimal @db.Decimal(10, 2)
+
+  @@map("invoice_items")
+}
+
+enum CouponType {
+  percentage
+  fixed
+}
+
+model Coupon {
+  id             String     @id @default(cuid())
+  code           String     @unique
+  type           CouponType
+  value          Decimal    @db.Decimal(10, 2)
+  startAt        DateTime?
+  endAt          DateTime?
+  usageLimit     Int?
+  usagePerUser   Int?
+  minPurchase    Decimal?   @db.Decimal(10, 2)
+  maxDiscount    Decimal?   @db.Decimal(10, 2)
+  isActive       Boolean    @default(true)
+
+  sports         CouponSport[]
+  activities     CouponActivity[]
+  bookings       Booking[]
+  usages         CouponUsage[]
+
+  createdAt      DateTime   @default(now())
+
+  @@map("coupons")
+}
+
+model CouponSport {
+  couponId String
+  sportId  String
+  coupon   Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+
+  @@id([couponId, sportId])
+  @@map("coupon_sports")
+}
+
+model CouponActivity {
+  couponId   String
+  activityId String
+  coupon     Coupon   @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  activity   Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@id([couponId, activityId])
+  @@map("coupon_activities")
+}
+
+model CouponUsage {
+  id              String   @id @default(cuid())
+  couponId        String
+  coupon          Coupon   @relation(fields: [couponId], references: [id])
+  userId          String
+  user            User     @relation(fields: [userId], references: [id])
+  bookingId       String   @unique
+  booking         Booking  @relation(fields: [bookingId], references: [id])
+  discountAmount  Decimal  @db.Decimal(10, 2)
+  usedAt          DateTime @default(now())
+
+  @@map("coupon_usages")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// ATTENDANCE
+// ─────────────────────────────────────────────────────────────────────────
+
+enum AttendanceStatus {
+  present
+  absent
+  late
+  excused
+}
+
+enum AttendanceMethod {
+  qr
+  manual
+}
+
+model Attendance {
+  id                    String            @id @default(cuid())
+  sessionId             String
+  session               Session           @relation(fields: [sessionId], references: [id])
+  bookingParticipantId  String
+  bookingParticipant    BookingParticipant @relation(fields: [bookingParticipantId], references: [id])
+  status                AttendanceStatus
+  method                AttendanceMethod  @default(manual)
+  recordedByUserId      String?
+  recordedAt            DateTime          @default(now())
+
+  @@unique([sessionId, bookingParticipantId])
+  @@map("attendance")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// REVIEWS, NOTIFICATIONS, FAVORITES
+// ─────────────────────────────────────────────────────────────────────────
+
+enum ReviewStatus {
+  pending
+  published
+  rejected
+}
+
+model Review {
+  id         String       @id @default(cuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id])
+  activityId String
+  activity   Activity     @relation(fields: [activityId], references: [id])
+  trainerId  String?
+  trainer    Trainer?     @relation(fields: [trainerId], references: [id])
+  bookingId  String
+  booking    Booking      @relation(fields: [bookingId], references: [id])
+  rating     Int // 1-5
+  comment    String?
+  status     ReviewStatus @default(pending)
+  createdAt  DateTime     @default(now())
+
+  @@unique([bookingId, userId])
+  @@map("reviews")
+}
+
+enum NotificationChannel {
+  in_app
+  email
+  sms
+}
+
+model Notification {
+  id        String              @id @default(cuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id])
+  type      String // booking_confirmed, payment_failed, reminder_24h, ...
+  titleAr   String
+  titleEn   String
+  bodyAr    String
+  bodyEn    String
+  channel   NotificationChannel @default(in_app)
+  isRead    Boolean             @default(false)
+  metadata  Json?
+  createdAt DateTime            @default(now())
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id        String              @id @default(cuid())
+  userId    String
+  user      User                @relation(fields: [userId], references: [id])
+  eventType String
+  channel   NotificationChannel
+  enabled   Boolean             @default(true)
+
+  @@unique([userId, eventType, channel])
+  @@map("notification_preferences")
+}
+
+model Favorite {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  activityId String?
+  activity   Activity? @relation(fields: [activityId], references: [id])
+  trainerId  String?
+  createdAt  DateTime  @default(now())
+
+  @@unique([userId, activityId])
+  @@map("favorites")
+}
+
+model RecentlyViewed {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  activityId String
+  activity   Activity @relation(fields: [activityId], references: [id])
+  viewedAt   DateTime @default(now())
+
+  @@unique([userId, activityId])
+  @@map("recently_viewed")
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// PLATFORM: SETTINGS, CMS, MEDIA, MESSAGES, COMPLIANCE
+// ─────────────────────────────────────────────────────────────────────────
+
+// Key/value settings store — platform name, currency, timezone, phone code,
+// tax config, payment/SMS/email provider config, SEO defaults, etc.
+// This is what lets Settings change branding/market without code edits.
+model Setting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     Json
+  group     String // general, booking, payment, invoice, notifications, seo, legal
+  updatedAt DateTime @updatedAt
+
+  @@map("settings")
+}
+
+model Page {
+  id         String   @id @default(cuid())
+  slug       String   @unique // about, contact, privacy-policy, terms, refund-policy, faq
+  titleAr    String
+  titleEn    String
+  contentAr  String
+  contentEn  String
+  status     String   @default("published")
+  updatedAt  DateTime @updatedAt
+
+  @@map("pages")
+}
+
+model Media {
+  id         String   @id @default(cuid())
+  url        String
+  type       String // image, video, document
+  altAr      String?
+  altEn      String?
+  width      Int?
+  height     Int?
+  sizeBytes  Int?
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  @@map("media")
+}
+
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  phone     String?
+  subject   String
+  message   String
+  status    String   @default("new") // new, read, replied, archived
+  createdAt DateTime @default(now())
+
+  @@map("contact_messages")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String // e.g. "activity.price_changed", "booking.refunded"
+  entity     String
+  entityId   String
+  oldValues  Json?
+  newValues  Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([entity, entityId])
+  @@index([userId])
+  @@map("audit_logs")
+}
+
+enum ConsentType {
+  privacy
+  terms
+  marketing
+}
+
+model Consent {
+  id         String      @id @default(cuid())
+  userId     String
+  user       User        @relation(fields: [userId], references: [id])
+  type       ConsentType
+  version    String
+  acceptedAt DateTime    @default(now())
+  ip         String?
+
+  @@index([userId, type])
+  @@map("consents")
+}

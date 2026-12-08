@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import "./tokens.css";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-surface text-charcoal-900 antialiased;
+    font-family: var(--font-arabic), var(--font-latin), sans-serif;
+  }
+
+  [dir="ltr"] body {
+    font-family: var(--font-latin), var(--font-arabic), sans-serif;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-lime-500 ring-offset-2 ring-offset-surface;
+  }
+}
+
+@layer components {
+  .container-page {
+    @apply container mx-auto px-4 md:px-8;
+  }
+}

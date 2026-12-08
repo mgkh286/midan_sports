@@ -1,0 +1,61 @@
+/**
+ * MIDAN Design Tokens
+ * Single source of truth for brand colors and shape.
+ * Changing the platform's visual identity (Settings > Appearance) means
+ * editing values here — never hunting through components.
+ */
+
+:root {
+  /* Primary — Deep Navy (professional, trust, "arena at night") */
+  --color-navy: 11 30 61; /* #0B1E3D */
+  --color-navy-50: 238 241 246;
+  --color-navy-100: 220 227 238;
+  --color-navy-700: 22 41 76;
+  --color-navy-800: 16 31 60;
+  --color-navy-900: 11 23 48;
+
+  /* Energy accent — Electric Lime (motion, activity, CTAs) */
+  --color-lime: 198 241 53; /* #C6F135 */
+  --color-lime-400: 212 245 102;
+  --color-lime-500: 198 241 53;
+  --color-lime-600: 168 206 31;
+
+  /* Secondary accent — Deep Burgundy/Maroon (premium, warm, market-appropriate) */
+  --color-maroon: 110 30 58; /* #6E1E3A */
+  --color-maroon-500: 122 36 68;
+  --color-maroon-600: 92 24 48;
+
+  /* Neutrals */
+  --color-charcoal: 31 41 55;
+  --color-charcoal-700: 55 65 81;
+  --color-charcoal-900: 17 24 39;
+  --color-surface: 255 255 255;
+  --color-surface-muted: 245 246 248;
+  --color-border: 229 231 235;
+
+  /* System */
+  --color-success: 22 163 74;
+  --color-warning: 217 119 6;
+  --color-error: 220 38 38;
+  --color-info: 37 99 235;
+
+  /* Shape */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+
+  /* Fonts (loaded via next/font in src/app/layout.tsx) */
+  --font-arabic: "IBM Plex Sans Arabic";
+  --font-latin: "Inter";
+}
+
+.dark {
+  --color-surface: 11 23 48;
+  --color-surface-muted: 16 31 60;
+  --color-border: 30 45 74;
+  --color-charcoal: 226 232 240;
+  --color-charcoal-700: 203 213 225;
+  --color-charcoal-900: 248 250 252;
+}
